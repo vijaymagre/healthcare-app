@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -8,12 +9,16 @@ pipeline {
         IMAGE_TAG       = "${BUILD_NUMBER}"
         ECR_URL         = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
 
-        // Leave blank to skip these stages until configured.
-        SONAR_HOST_URL = ''
+        // SonarQube Cloud Configuration
+        SONAR_HOST_URL     = 'https://sonarcloud.io'
+        SONAR_PROJECT_KEY  = 'healthcare-devops_healthcare-app'
+        SONAR_ORGANIZATION = 'healthcare-devops'
+
         GITOPS_REPO = ''
     }
 
     stages {
+
         stage('Git Checkout') {
             steps {
                 checkout scm
@@ -40,33 +45,41 @@ pipeline {
 
         stage('Unit Testing') {
             steps {
-                sh '''
-                    if node -e "process.exit(require('./package.json').scripts?.test ? 0 : 1)"; then
-                        npm test
-                    else
-                        echo "No npm test script defined; skipping unit tests."
-                    fi
-                '''
+                sh 'npm test'
             }
         }
 
-        stage('SonarQube Scan') {
-            when {
-                expression { return env.SONAR_HOST_URL?.trim() }
-            }
-            steps {
-                withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
+       
+stage('SonarQube Scan') {
+    steps {
+        script {
+            def scannerHome = tool 'SonarScanner'
+
+            withCredentials([
+                string(
+                    credentialsId: 'sonar-token',
+                    variable: 'SONAR_TOKEN'
+                )
+            ]) {
+                withEnv(["SCANNER_HOME=${scannerHome}"]) {
                     sh '''
                         set +x
-                        sonar-scanner \\
-                          -Dsonar.projectKey=healthcare-app \\
-                          -Dsonar.sources=src \\
-                          -Dsonar.host.url="$SONAR_HOST_URL" \\
+
+                        "$SCANNER_HOME/bin/sonar-scanner" \
+                          -Dsonar.projectKey=healthcare-devops_healthcare-app \
+                          -Dsonar.organization=healthcare-devops \
+                          -Dsonar.projectName=healthcare-app \
+                          -Dsonar.sources=src \
+                          -Dsonar.sourceEncoding=UTF-8 \
+                          -Dsonar.host.url=https://sonarcloud.io \
                           -Dsonar.token="$SONAR_TOKEN"
                     '''
                 }
             }
         }
+    }
+}
+
 
         stage('Docker Build') {
             steps {
@@ -86,7 +99,7 @@ pipeline {
         stage('Docker Tag') {
             steps {
                 sh '''
-                    docker tag healthcare-app:${IMAGE_TAG} \\
+                    docker tag healthcare-app:${IMAGE_TAG} \
                       ${ECR_URL}/${ECR_REPOSITORY}:${IMAGE_TAG}
                 '''
             }
@@ -94,7 +107,10 @@ pipeline {
 
         stage('Push to ECR') {
             steps {
-                sh 'docker push ${ECR_URL}/${ECR_REPOSITORY}:${IMAGE_TAG}'
+                sh '''
+                    docker push \
+                      ${ECR_URL}/${ECR_REPOSITORY}:${IMAGE_TAG}
+                '''
             }
         }
 
@@ -110,7 +126,7 @@ pipeline {
                         cd gitops/helm/healthcare
 
                         if [ ! -f values.yaml ]; then
-                            echo "ERROR: gitops/helm/healthcare/values.yaml not found."
+                            echo "ERROR: values.yaml not found."
                             exit 1
                         fi
 
@@ -134,11 +150,13 @@ pipeline {
 
     post {
         success {
-            echo 'Healthcare CI pipeline completed successfully.'
+            echo 'Healthcare CI/CD pipeline completed successfully.'
         }
+
         failure {
-            echo 'Healthcare CI pipeline failed. Check Console Output.'
+            echo 'Healthcare CI/CD pipeline failed. Check Console Output.'
         }
+
         always {
             sh 'docker image prune -f || true'
         }
