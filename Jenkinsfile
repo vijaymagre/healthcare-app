@@ -1,74 +1,68 @@
 pipeline {
-
     agent any
 
     environment {
-        AWS_REGION = 'ap-south-1'
-        AWS_ACCOUNT_ID = '937934926018'
-        ECR_REPOSITORY = 'healthcare-app'
+        AWS_REGION      = 'ap-south-1'
+        AWS_ACCOUNT_ID  = '937934926018'
+        ECR_REPOSITORY  = 'healthcare-app'
+        IMAGE_TAG       = "${BUILD_NUMBER}"
+        ECR_URL         = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+        // Leave blank to skip these stages until configured.
+        SONAR_HOST_URL = ''
+        GITOPS_REPO = ''
     }
 
     stages {
-
-        stage('AWS Authentication') {
-            steps {
-                sh '''
-                    aws sts get-caller-identity
-                '''
-            }
-        }
-
-        stage('ECR Login') {
-            steps {
-                sh '''
-                    aws ecr get-login-password \
-                    --region $AWS_REGION |
-                    docker login \
-                    --username AWS \
-                    --password-stdin \
-                    $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
-                '''
-            }
-        }
-
-    environment {
-        AWS_REGION = 'ap-south-1'
-        ECR_REPOSITORY = 'healthcare-app'
-        AWS_ACCOUNT_ID = 'YOUR_ACCOUNT_ID'
-        IMAGE_TAG = "${BUILD_NUMBER}"
-
-        ECR_URL = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
-
-        GITOPS_REPO = 'YOUR_GITOPS_REPOSITORY_URL'
-    }
-
-    stages {
-
         stage('Git Checkout') {
             steps {
                 checkout scm
             }
         }
 
+        stage('AWS Authentication') {
+            steps {
+                sh 'aws sts get-caller-identity'
+            }
+        }
+
         stage('Install Dependencies') {
             steps {
-                sh 'npm ci'
+                sh '''
+                    if [ -f package-lock.json ]; then
+                        npm ci
+                    else
+                        npm install
+                    fi
+                '''
             }
         }
 
         stage('Unit Testing') {
             steps {
-                sh 'npm test -- --runInBand'
+                sh '''
+                    if node -e "process.exit(require('./package.json').scripts?.test ? 0 : 1)"; then
+                        npm test
+                    else
+                        echo "No npm test script defined; skipping unit tests."
+                    fi
+                '''
             }
         }
 
         stage('SonarQube Scan') {
+            when {
+                expression { return env.SONAR_HOST_URL?.trim() }
+            }
             steps {
-                withSonarQubeEnv('SonarQube') {
+                withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                     sh '''
-                    sonar-scanner \
-                    -Dsonar.projectKey=healthcare-app \
-                    -Dsonar.sources=src
+                        set +x
+                        sonar-scanner \\
+                          -Dsonar.projectKey=healthcare-app \\
+                          -Dsonar.sources=src \\
+                          -Dsonar.host.url="$SONAR_HOST_URL" \\
+                          -Dsonar.token="$SONAR_TOKEN"
                     '''
                 }
             }
@@ -76,59 +70,62 @@ pipeline {
 
         stage('Docker Build') {
             steps {
+                sh 'docker build -t healthcare-app:${IMAGE_TAG} .'
+            }
+        }
+
+        stage('ECR Login') {
+            steps {
                 sh '''
-                docker build \
-                -t healthcare-app:${IMAGE_TAG} .
+                    aws ecr get-login-password --region "$AWS_REGION" |
+                    docker login --username AWS --password-stdin "$ECR_URL"
+                '''
+            }
+        }
+
+        stage('Docker Tag') {
+            steps {
+                sh '''
+                    docker tag healthcare-app:${IMAGE_TAG} \\
+                      ${ECR_URL}/${ECR_REPOSITORY}:${IMAGE_TAG}
                 '''
             }
         }
 
         stage('Push to ECR') {
             steps {
-                withCredentials([
-                    [$class: 'AmazonWebServicesCredentialsBinding',
-                     credentialsId: 'aws-credentials']
-                ]) {
-                    sh '''
-                    aws ecr get-login-password \
-                    --region ${AWS_REGION} |
-                    docker login \
-                    --username AWS \
-                    --password-stdin ${ECR_URL}
-
-                    docker tag healthcare-app:${IMAGE_TAG} \
-                    ${ECR_URL}/${ECR_REPOSITORY}:${IMAGE_TAG}
-
-                    docker push \
-                    ${ECR_URL}/${ECR_REPOSITORY}:${IMAGE_TAG}
-                    '''
-                }
+                sh 'docker push ${ECR_URL}/${ECR_REPOSITORY}:${IMAGE_TAG}'
             }
         }
 
         stage('Update GitOps Repository') {
+            when {
+                expression { return env.GITOPS_REPO?.trim() }
+            }
             steps {
-                withCredentials([
-                    gitUsernamePassword(
-                        credentialsId: 'gitops-credentials',
-                        gitToolName: 'Default'
-                    )
-                ]) {
+                sshagent(credentials: ['gitops-credentials']) {
                     sh '''
-                    git clone ${GITOPS_REPO} gitops
+                        rm -rf gitops
+                        git clone "$GITOPS_REPO" gitops
+                        cd gitops/helm/healthcare
 
-                    cd gitops/helm/healthcare
+                        if [ ! -f values.yaml ]; then
+                            echo "ERROR: gitops/helm/healthcare/values.yaml not found."
+                            exit 1
+                        fi
 
-                    sed -i "s/tag:.*/tag: \\"${IMAGE_TAG}\\"/" values.yaml
+                        sed -i "s/^\\([[:space:]]*tag:[[:space:]]*\\).*/\\1\\"${IMAGE_TAG}\\"/" values.yaml
 
-                    git config user.email "jenkins@example.com"
-                    git config user.name "Jenkins"
+                        git config user.email "jenkins@example.com"
+                        git config user.name "Jenkins"
+                        git add values.yaml
 
-                    git add values.yaml
-
-                    git commit -m "Update healthcare image ${IMAGE_TAG}"
-
-                    git push origin HEAD
+                        if git diff --cached --quiet; then
+                            echo "No GitOps changes to commit."
+                        else
+                            git commit -m "Update healthcare image ${IMAGE_TAG}"
+                            git push
+                        fi
                     '''
                 }
             }
@@ -137,11 +134,13 @@ pipeline {
 
     post {
         success {
-            echo 'CI Pipeline completed successfully!'
+            echo 'Healthcare CI pipeline completed successfully.'
         }
-
         failure {
-            echo 'CI Pipeline failed. Check Jenkins console output.'
+            echo 'Healthcare CI pipeline failed. Check Console Output.'
+        }
+        always {
+            sh 'docker image prune -f || true'
         }
     }
 }
