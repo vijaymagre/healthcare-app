@@ -75,7 +75,9 @@ stage('SonarQube Scan') {
                           -Dsonar.sourceEncoding=UTF-8 \
                           -Dsonar.host.url=https://sonarcloud.io \
                           -Dsonar.nodejs.executable=/usr/bin/node \
+                          -Dsonar.javascript.node.maxspace=512 \
                           -Dsonar.token="$SONAR_TOKEN"
+                          
                     '''
                 }
             }
