@@ -54,7 +54,6 @@ stage('SonarQube Scan') {
     steps {
         script {
             def scannerHome = tool 'SonarScanner'
-            
 
             withCredentials([
                 string(
@@ -71,10 +70,12 @@ stage('SonarQube Scan') {
                           -Dsonar.organization=healthcare-devops \
                           -Dsonar.projectName=healthcare-app \
                           -Dsonar.sources=src \
+                          -Dsonar.tests=tests \
+                          -Dsonar.test.inclusions=tests/**/*.test.js \
                           -Dsonar.sourceEncoding=UTF-8 \
                           -Dsonar.host.url=https://sonarcloud.io \
-                          -Dsonar.token="$SONAR_TOKEN"
                           -Dsonar.nodejs.executable=/usr/bin/node \
+                          -Dsonar.token="$SONAR_TOKEN"
                     '''
                 }
             }
