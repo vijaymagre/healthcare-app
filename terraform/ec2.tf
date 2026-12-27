@@ -23,6 +23,7 @@ resource "aws_security_group" "healthcare_ec2" {
   description = "Healthcare EC2 SSH access"
   vpc_id      = module.vpc.vpc_id
 
+  # SSH access - only your current public IP
   ingress {
     description = "SSH from authorized IP"
     from_port   = 22
@@ -31,11 +32,25 @@ resource "aws_security_group" "healthcare_ec2" {
     cidr_blocks = [var.ec2_ssh_allowed_cidr]
   }
 
+  # Jenkins UI - only your current public IP
+  ingress {
+    description = "Jenkins UI from authorized IP"
+    from_port   = 8080
+    to_port     = 8080
+    protocol    = "tcp"
+    cidr_blocks = [var.ec2_ssh_allowed_cidr]
+  }
+
+  # Outbound access
   egress {
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "${var.project_name}-${var.environment}-ec2-sg"
   }
 }
 

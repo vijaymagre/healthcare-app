@@ -10,14 +10,6 @@ variable "environment" {
   default = "dev"
 }
 
-variable "db_username" {
-  type = string
-}
-
-variable "db_password" {
-  type      = string
-  sensitive = true
-}
 variable "eks_public_access_cidrs" {
   type = list(string)
 }
