@@ -48,3 +48,16 @@ resource "aws_iam_role_policy_attachment" "ecr_readonly" {
   role       = aws_iam_role.eks_nodes.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
 }
+
+# Existing Jenkins EC2 IAM Role
+data "aws_iam_role" "jenkins_ec2" {
+  name = "healthcare-jenkins-ec2-role"
+}
+
+# Allow EC2 to communicate with AWS Systems Manager
+resource "aws_iam_role_policy_attachment" "ssm_core" {
+  role       = data.aws_iam_role.jenkins_ec2.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+
