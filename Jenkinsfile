@@ -9,10 +9,9 @@ pipeline {
         IMAGE_TAG       = "${BUILD_NUMBER}"
         ECR_URL         = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
 
-        // SonarQube Cloud Configuration
-        SONAR_HOST_URL     = 'https://sonarcloud.io'
         SONAR_PROJECT_KEY  = 'healthcare-devops_healthcare-app'
         SONAR_ORGANIZATION = 'healthcare-devops'
+        SONAR_HOST_URL     = 'https://sonarcloud.io'
 
         GITOPS_REPO = ''
     }
@@ -31,72 +30,79 @@ pipeline {
             }
         }
 
-        stage('Install Dependencies') {
+        stage('Backend Install') {
             steps {
-                sh '''
-                    if [ -f package-lock.json ]; then
-                        npm ci
-                    else
-                        npm install
-                    fi
-                '''
+                sh 'npm ci'
             }
         }
 
-        stage('Unit Testing') {
+        stage('Backend Unit Testing') {
             steps {
-                sh 'npm test'
+                sh 'npm test -- --ci'
             }
         }
 
-       
-stage('SonarQube Scan') {
-    steps {
-        script {
-            def scannerHome = tool 'SonarScanner'
-
-            withCredentials([
-                string(
-                    credentialsId: 'sonar-token',
-                    variable: 'SONAR_TOKEN'
-                )
-            ]) {
-                withEnv(["SCANNER_HOME=${scannerHome}"]) {
+        stage('Frontend Install and Build') {
+            steps {
+                dir('frontend') {
                     sh '''
-                        set +x
-
-                        "$SCANNER_HOME/bin/sonar-scanner" \
-                          -Dsonar.projectKey=healthcare-devops_healthcare-app \
-                          -Dsonar.organization=healthcare-devops \
-                          -Dsonar.projectName=healthcare-app \
-                          -Dsonar.sources=src \
-                          -Dsonar.tests=tests \
-                          -Dsonar.test.inclusions=tests/**/*.test.js \
-                          -Dsonar.sourceEncoding=UTF-8 \
-                          -Dsonar.host.url=https://sonarcloud.io \
-                          -Dsonar.nodejs.executable=/usr/bin/node \
-                          -Dsonar.javascript.node.maxspace=512 \
-                          -Dsonar.token="$SONAR_TOKEN"
-                          
+                        npm ci
+                        npm run build
+                        npm run lint
                     '''
                 }
             }
         }
-    }
-}
 
+        stage('SonarCloud Scan') {
+            steps {
+                script {
+                    def scannerHome = tool 'SonarScanner'
+
+                    withCredentials([
+                        string(
+                            credentialsId: 'sonar-token',
+                            variable: 'SONAR_TOKEN'
+                        )
+                    ]) {
+                        withEnv(["SCANNER_HOME=${scannerHome}"]) {
+                            sh '''
+                                set +x
+
+                                "$SCANNER_HOME/bin/sonar-scanner" \
+                                  -Dsonar.projectKey="$SONAR_PROJECT_KEY" \
+                                  -Dsonar.organization="$SONAR_ORGANIZATION" \
+                                  -Dsonar.projectName=healthcare-app \
+                                  -Dsonar.sources=src,frontend/src \
+                                  -Dsonar.tests=tests \
+                                  -Dsonar.test.inclusions=tests/**/*.test.js \
+                                  -Dsonar.sourceEncoding=UTF-8 \
+                                  -Dsonar.host.url="$SONAR_HOST_URL" \
+                                  -Dsonar.token="$SONAR_TOKEN"
+                            '''
+                        }
+                    }
+                }
+            }
+        }
 
         stage('Docker Build') {
             steps {
-                sh 'docker build -t healthcare-app:${IMAGE_TAG} .'
+                sh '''
+                    docker build \
+                      -t healthcare-app:${IMAGE_TAG} .
+                '''
             }
         }
 
         stage('ECR Login') {
             steps {
                 sh '''
-                    aws ecr get-login-password --region "$AWS_REGION" |
-                    docker login --username AWS --password-stdin "$ECR_URL"
+                    aws ecr get-login-password \
+                      --region "$AWS_REGION" |
+                    docker login \
+                      --username AWS \
+                      --password-stdin "$ECR_URL"
                 '''
             }
         }
@@ -118,48 +124,15 @@ stage('SonarQube Scan') {
                 '''
             }
         }
-
-        stage('Update GitOps Repository') {
-            when {
-                expression { return env.GITOPS_REPO?.trim() }
-            }
-            steps {
-                sshagent(credentials: ['gitops-credentials']) {
-                    sh '''
-                        rm -rf gitops
-                        git clone "$GITOPS_REPO" gitops
-                        cd gitops/helm/healthcare
-
-                        if [ ! -f values.yaml ]; then
-                            echo "ERROR: values.yaml not found."
-                            exit 1
-                        fi
-
-                        sed -i "s/^\\([[:space:]]*tag:[[:space:]]*\\).*/\\1\\"${IMAGE_TAG}\\"/" values.yaml
-
-                        git config user.email "jenkins@example.com"
-                        git config user.name "Jenkins"
-                        git add values.yaml
-
-                        if git diff --cached --quiet; then
-                            echo "No GitOps changes to commit."
-                        else
-                            git commit -m "Update healthcare image ${IMAGE_TAG}"
-                            git push
-                        fi
-                    '''
-                }
-            }
-        }
     }
 
     post {
         success {
-            echo 'Healthcare CI/CD pipeline completed successfully.'
+            echo 'Healthcare CI/CD Pipeline SUCCESS!'
         }
 
         failure {
-            echo 'Healthcare CI/CD pipeline failed. Check Console Output.'
+            echo 'Healthcare CI/CD Pipeline FAILED. Check Console Output.'
         }
 
         always {
