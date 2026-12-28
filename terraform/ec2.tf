@@ -23,23 +23,23 @@ resource "aws_security_group" "healthcare_ec2" {
   description = "Healthcare EC2 SSH access"
   vpc_id      = module.vpc.vpc_id
 
-# SSH access - Anywhere
-ingress {
-  description = "SSH access from anywhere"
-  from_port   = 22
-  to_port     = 22
-  protocol    = "tcp"
-  cidr_blocks = ["0.0.0.0/0"]
-}
+  # SSH access - Anywhere
+  ingress {
+    description = "SSH access from anywhere"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
 
-# Jenkins UI - Anywhere
-ingress {
-  description = "Jenkins UI access from anywhere"
-  from_port   = 8080
-  to_port     = 8080
-  protocol    = "tcp"
-  cidr_blocks = ["0.0.0.0/0"]
-}
+  # Jenkins UI - Anywhere
+  ingress {
+    description = "Jenkins UI access from anywhere"
+    from_port   = 8080
+    to_port     = 8080
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
 
   # Outbound access
   egress {
