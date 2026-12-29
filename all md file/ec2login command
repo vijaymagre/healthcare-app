@@ -1,3 +1,0 @@
-aws ssm start-session \
-  --target i-033277657d1058996 \
-  --region ap-south-1
